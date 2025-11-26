@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rastreador de Movimiento Avanzado</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        
+        .glass-effect {
+            background: rgba(255, 255, 255, 0.08);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        .data-card {
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+        
+        .data-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        
+        .pulse-ring {
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7);
+            }
+            
+            70% {
+                transform: scale(1);
+                box-shadow: 0 0 0 10px rgba(59, 130, 246, 0);
+            }
+            
+            100% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(59, 130, 246, 0);
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+
+        // Iconos SVG actualizados
+        const Camera = () => (
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                <circle cx="12" cy="13" r="4"/>
+            </svg>
+        );
+
+        const Play = () => (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+        );
+
+        const Pause = () => (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="4" width="4" height="16"/>
+                <rect x="14" y="4" width="4" height="16"/>
+            </svg>
+        );
+
+        const RotateCcw = () => (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="1 4 1 10 7 10"/>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+            </svg>
+        );
+
+        const Info = () => (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="12" y1="16" x2="12" y2="12"/>
+                <line x1="12" y1="8" x2="12.01" y2="8"/>
+            </svg>
+        );
+
+        const Download = () => (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+        );
+
+        const ChartIcon = () => (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <line x1="18" y1="20" x2="18" y2="10"/>
+                <line x1="12" y1="20" x2="12" y2="4"/>
+                <line x1="6" y1="20" x2="6" y2="14"/>
+            </svg>
+        );
+
+        function MotionTracker() {
+            const [isTracking, setIsTracking] = useState(false);
+            const [positions, setPositions] = useState([]);
+            const [currentData, setCurrentData] = useState({
+                position: { x: 0, y: 0 },
+                velocity: { x: 0, y: 0, magnitude: 0 },
+                acceleration: { x: 0, y: 0, magnitude: 0 }
+            });
+            const [showInfo, setShowInfo] = useState(true);
+            const [scale, setScale] = useState(100);
+            const [fps, setFps] = useState(30);
+            const [recordedData, setRecordedData] = useState([]);
+            const [showCharts, setShowCharts] = useState(false);
+            
+            const videoRef = useRef(null);
+            const canvasRef = useRef(null);
+            const streamRef = useRef(null);
+            const trackingRef = useRef(null);
+            const lastPositionRef = useRef(null);
+            const lastVelocityRef = useRef(null);
+            const lastTimeRef = useRef(null);
+
+            useEffect(() => {
+                startCamera();
+                return () => {
+                    stopCamera();
+                };
+            }, []);
+
+            const startCamera = async () => {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ 
+                        video: { width: 1280, height: 720 } 
+                    });
+                    if (videoRef.current) {
+                        videoRef.current.srcObject = stream;
+                        streamRef.current = stream;
+                    }
+                } catch (err) {
+                    alert('Error al acceder a la cámara: ' + err.message);
+                }
+            };
+
+            const stopCamera = () => {
+                if (streamRef.current) {
+                    streamRef.current.getTracks().forEach(track => track.stop());
+                }
+            };
+
+            const detectMotion = () => {
+                const video = videoRef.current;
+                const canvas = canvasRef.current;
+                if (!video || !canvas) return;
+
+                const ctx = canvas.getContext('2d');
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                
+                ctx.drawImage(video, 0, 0);
+                const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const data = imageData.data;
+
+                let maxBrightness = 0;
+                let brightestX = 0;
+                let brightestY = 0;
+
+                const step = 4;
+                for (let y = 0; y < canvas.height; y += step) {
+                    for (let x = 0; x < canvas.width; x += step) {
+                        const i = (y * canvas.width + x) * 4;
+                        const brightness = data[i] + data[i + 1] + data[i + 2];
+                        
+                        if (brightness > maxBrightness) {
+                            maxBrightness = brightness;
+                            brightestX = x;
+                            brightestY = y;
+                        }
+                    }
+                }
+
+                const currentTime = performance.now() / 1000;
+                const dt = lastTimeRef.current ? currentTime - lastTimeRef.current : 1/fps;
+                
+                const posX = brightestX / scale;
+                const posY = brightestY / scale;
+                
+                let velX = 0, velY = 0, velMag = 0;
+                if (lastPositionRef.current) {
+                    velX = (posX - lastPositionRef.current.x) / dt;
+                    velY = (posY - lastPositionRef.current.y) / dt;
+                    velMag = Math.sqrt(velX * velX + velY * velY);
+                }
+
+                let accX = 0, accY = 0, accMag = 0;
+                if (lastVelocityRef.current) {
+                    accX = (velX - lastVelocityRef.current.x) / dt;
+                    accY = (velY - lastVelocityRef.current.y) / dt;
+                    accMag = Math.sqrt(accX * accX + accY * accY);
+                }
+
+                lastPositionRef.current = { x: posX, y: posY };
+                lastVelocityRef.current = { x: velX, y: velY };
+                lastTimeRef.current = currentTime;
+
+                const newData = {
+                    position: { x: posX, y: posY },
+                    velocity: { x: velX, y: velY, magnitude: velMag },
+                    acceleration: { x: accX, y: accY, magnitude: accMag }
+                };
+
+                setCurrentData(newData);
+                setPositions(prev => [...prev.slice(-50), { x: brightestX, y: brightestY, time: currentTime }]);
+
+                // Guardar datos para exportación
+                setRecordedData(prev => [...prev, {
+                    tiempo: currentTime.toFixed(3),
+                    posX: posX.toFixed(6),
+                    posY: posY.toFixed(6),
+                    velX: velX.toFixed(6),
+                    velY: velY.toFixed(6),
+                    velMagnitud: velMag.toFixed(6),
+                    accX: accX.toFixed(6),
+                    accY: accY.toFixed(6),
+                    accMagnitud: accMag.toFixed(6)
+                }]);
+
+                // Dibujar en el canvas
+                ctx.fillStyle = '#10B981';
+                ctx.beginPath();
+                ctx.arc(brightestX, brightestY, 10, 0, 2 * Math.PI);
+                ctx.fill();
+                
+                ctx.strokeStyle = '#10B981';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(brightestX - 20, brightestY);
+                ctx.lineTo(brightestX + 20, brightestY);
+                ctx.moveTo(brightestX, brightestY - 20);
+                ctx.lineTo(brightestX, brightestY + 20);
+                ctx.stroke();
+            };
+
+            const toggleTracking = () => {
+                if (isTracking) {
+                    if (trackingRef.current) {
+                        cancelAnimationFrame(trackingRef.current);
+                    }
+                    setIsTracking(false);
+                } else {
+                    setIsTracking(true);
+                    lastPositionRef.current = null;
+                    lastVelocityRef.current = null;
+                    lastTimeRef.current = null;
+                    
+                    const track = () => {
+                        detectMotion();
+                        trackingRef.current = requestAnimationFrame(track);
+                    };
+                    track();
+                }
+            };
+
+            const reset = () => {
+                setPositions([]);
+                setRecordedData([]);
+                setCurrentData({
+                    position: { x: 0, y: 0 },
+                    velocity: { x: 0, y: 0, magnitude: 0 },
+                    acceleration: { x: 0, y: 0, magnitude: 0 }
+                });
+                lastPositionRef.current = null;
+                lastVelocityRef.current = null;
+                lastTimeRef.current = null;
+            };
+
+            const downloadCSV = () => {
+                if (recordedData.length === 0) {
+                    alert('No hay datos para descargar. Inicia el rastreo primero.');
+                    return;
+                }
+
+                const headers = ['Tiempo(s)', 'Pos_X(m)', 'Pos_Y(m)', 'Vel_X(m/s)', 'Vel_Y(m/s)', 'Vel_Mag(m/s)', 'Acc_X(m/s²)', 'Acc_Y(m/s²)', 'Acc_Mag(m/s²)'];
+                const csvContent = [
+                    headers.join(','),
+                    ...recordedData.map(row => 
+                        `${row.tiempo},${row.posX},${row.posY},${row.velX},${row.velY},${row.velMagnitud},${row.accX},${row.accY},${row.accMagnitud}`
+                    )
+                ].join('\n');
+
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement('a');
+                const url = URL.createObjectURL(blob);
+                link.setAttribute('href', url);
+                link.setAttribute('download', `datos_movimiento_${Date.now()}.csv`);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            };
+
+            const downloadJSON = () => {
+                if (recordedData.length === 0) {
+                    alert('No hay datos para descargar. Inicia el rastreo primero.');
+                    return;
+                }
+
+                const jsonData = {
+                    metadata: {
+                        fecha: new Date().toISOString(),
+                        escala: scale,
+                        fps: fps,
+                        totalRegistros: recordedData.length
+                    },
+                    datos: recordedData
+                };
+
+                const blob = new Blob([JSON.stringify(jsonData, null, 2)], { type: 'application/json' });
+                const link = document.createElement('a');
+                const url = URL.createObjectURL(blob);
+                link.setAttribute('href', url);
+                link.setAttribute('download', `datos_movimiento_${Date.now()}.json`);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            };
+
+            // Componente para mostrar gráficos simples
+            const SimpleChart = ({ data, color, title, height = 80 }) => {
+                if (!data || data.length === 0) return null;
+                
+                const maxValue = Math.max(...data);
+                const minValue = Math.min(...data);
+                const range = maxValue - minValue || 1;
+                
+                return (
+                    <div className="bg-gray-800/50 rounded-lg p-3">
+                        <p className="text-gray-300 text-sm mb-2">{title}</p>
+                        <div className="relative" style={{ height: `${height}px` }}>
+                            <svg width="100%" height="100%" className="overflow-visible">
+                                <path
+                                    d={`M 0,${height} ${data.map((value, i) => {
+                                        const x = (i / (data.length - 1)) * 100;
+                                        const y = height - ((value - minValue) / range) * height;
+                                        return `L ${x}%,${y}`;
+                                    }).join(' ')}`}
+                                    fill="none"
+                                    stroke={color}
+                                    strokeWidth="2"
+                                />
+                            </svg>
+                        </div>
+                    </div>
+                );
+            };
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-indigo-900 via-purple-900 to-pink-800 p-6">
+                    <div className="max-w-7xl mx-auto">
+                        <div className="text-center mb-8">
+                            <h1 className="text-5xl font-bold text-white mb-4 flex items-center justify-center gap-4">
+                                <div className="p-3 bg-gradient-to-r from-cyan-500 to-blue-500 rounded-full">
+                                    <Camera />
+                                </div>
+                                Rastreador de Movimiento Avanzado
+                            </h1>
+                            <p className="text-purple-200 text-lg">Captura y analiza posición, velocidad y aceleración en tiempo real</p>
+                        </div>
+
+                        {showInfo && (
+                            <div className="glass-effect rounded-xl p-5 mb-8">
+                                <div className="flex items-start gap-4">
+                                    <div className="p-2 bg-indigo-500 rounded-lg">
+                                        <Info />
+                                    </div>
+                                    <div className="text-indigo-100 flex-1">
+                                        <p className="font-semibold text-lg mb-2">Instrucciones de uso:</p>
+                                        <ul className="list-disc list-inside space-y-2">
+                                            <li>Permite el acceso a la cámara cuando se te solicite</li>
+                                            <li>Ajusta la escala según tus necesidades (píxeles por metro)</li>
+                                            <li>Presiona "Iniciar Rastreo" y mueve un objeto brillante frente a la cámara</li>
+                                            <li>El sistema rastreará automáticamente el punto más brillante de la imagen</li>
+                                            <li>Usa los botones de descarga para guardar tus datos de movimiento</li>
+                                        </ul>
+                                    </div>
+                                    <button 
+                                        onClick={() => setShowInfo(false)} 
+                                        className="text-indigo-300 hover:text-white transition-colors p-1 rounded-full hover:bg-white/10"
+                                    >
+                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <line x1="18" y1="6" x2="6" y2="18"></line>
+                                            <line x1="6" y1="6" x2="18" y2="18"></line>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+                            <div className="data-card glass-effect rounded-xl p-5 bg-gradient-to-br from-cyan-500/20 to-blue-500/20">
+                                <h3 className="text-cyan-300 font-semibold mb-3 text-lg flex items-center gap-2">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <circle cx="12" cy="12" r="10"></circle>
+                                        <line x1="12" y1="8" x2="12" y2="16"></line>
+                                        <line x1="8" y1="12" x2="16" y2="12"></line>
+                                    </svg>
+                                    POSICIÓN
+                                </h3>
+                                <div className="space-y-3 text-white">
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-gray-300">Coordenada X:</span>
+                                        <span className="font-mono text-lg font-bold">{currentData.position.x.toFixed(3)} m</span>
+                                    </div>
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-gray-300">Coordenada Y:</span>
+                                        <span className="font-mono text-lg font-bold">{currentData.position.y.toFixed(3)} m</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="data-card glass-effect rounded-xl p-5 bg-gradient-to-br from-amber-500/20 to-yellow-500/20">
+                                <h3 className="text-amber-300 font-semibold mb-3 text-lg flex items-center gap-2">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+                                    </svg>
+                                    VELOCIDAD
+                                </h3>
+                                <div className="space-y-3 text-white">
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-gray-300">Componente X:</span>
+                                        <span className="font-mono text-lg">{currentData.velocity.x.toFixed(3)} m/s</span>
+                                    </div>
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-gray-300">Componente Y:</span>
+                                        <span className="font-mono text-lg">{currentData.velocity.y.toFixed(3)} m/s</span>
+                                    </div>
+                                    <div className="flex justify-between items-center pt-2 border-t border-white/10">
+                                        <span className="text-gray-300">Magnitud:</span>
+                                        <span className="font-mono text-xl font-bold text-amber-400">{currentData.velocity.magnitude.toFixed(3)} m/s</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="data-card glass-effect rounded-xl p-5 bg-gradient-to-br from-rose-500/20 to-pink-500/20">
+                                <h3 className="text-rose-300 font-semibold mb-3 text-lg flex items-center gap-2">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                        <circle cx="12" cy="12" r="3"></circle>
+                                    </svg>
+                                    ACELERACIÓN
+                                </h3>
+                                <div className="space-y-3 text-white">
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-gray-300">Componente X:</span>
+                                        <span className="font-mono text-lg">{currentData.acceleration.x.toFixed(3)} m/s²</span>
+                                    </div>
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-gray-300">Componente Y:</span>
+                                        <span className="font-mono text-lg">{currentData.acceleration.y.toFixed(3)} m/s²</span>
+                                    </div>
+                                    <div className="flex justify-between items-center pt-2 border-t border-white/10">
+                                        <span className="text-gray-300">Magnitud:</span>
+                                        <span className="font-mono text-xl font-bold text-rose-400">{currentData.acceleration.magnitude.toFixed(3)} m/s²</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="glass-effect rounded-xl p-6 mb-8">
+                            <div className="flex flex-wrap gap-6 items-center">
+                                <div className="flex-1 min-w-[240px]">
+                                    <label className="text-white text-sm mb-2 block font-medium">Escala (píxeles/metro)</label>
+                                    <input
+                                        type="number"
+                                        value={scale}
+                                        onChange={(e) => setScale(Number(e.target.value))}
+                                        className="w-full bg-gray-800/70 text-white px-4 py-3 rounded-xl border border-gray-600 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 transition"
+                                        min="1"
+                                    />
+                                </div>
+                                <div className="flex-1 min-w-[240px]">
+                                    <label className="text-white text-sm mb-2 block font-medium">FPS objetivo</label>
+                                    <input
+                                        type="number"
+                                        value={fps}
+                                        onChange={(e) => setFps(Number(e.target.value))}
+                                        className="w-full bg-gray-800/70 text-white px-4 py-3 rounded-xl border border-gray-600 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 transition"
+                                        min="1"
+                                        max="60"
+                                    />
+                                </div>
+                                <div className="flex gap-3">
+                                    <button
+                                        onClick={toggleTracking}
+                                        className={`px-8 py-3 rounded-xl font-semibold flex items-center gap-3 transition-all ${
+                                            isTracking
+                                                ? 'bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white shadow-lg pulse-ring'
+                                                : 'bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white shadow-lg'
+                                        }`}
+                                    >
+                                        {isTracking ? <Pause /> : <Play />}
+                                        {isTracking ? 'Detener Rastreo' : 'Iniciar Rastreo'}
+                                    </button>
+                                    <button
+                                        onClick={reset}
+                                        className="px-6 py-3 bg-gradient-to-r from-gray-600 to-gray-700 hover:from-gray-700 hover:to-gray-800 text-white rounded-xl font-semibold flex items-center gap-2 transition-all shadow-lg"
+                                    >
+                                        <RotateCcw />
+                                        Reiniciar
+                                    </button>
+                                    <button
+                                        onClick={() => setShowCharts(!showCharts)}
+                                        className="px-6 py-3 bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white rounded-xl font-semibold flex items-center gap-2 transition-all shadow-lg"
+                                    >
+                                        <ChartIcon />
+                                        {showCharts ? 'Ocultar' : 'Mostrar'} Gráficos
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        {showCharts && recordedData.length > 0 && (
+                            <div className="glass-effect rounded-xl p-6 mb-8">
+                                <h3 className="text-white text-xl font-semibold mb-4 flex items-center gap-2">
+                                    <ChartIcon />
+                                    Visualización de Datos en Tiempo Real
+                                </h3>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <SimpleChart 
+                                        data={recordedData.slice(-20).map(d => parseFloat(d.posX))} 
+                                        color="#0ea5e9" 
+                                        title="Posición X" 
+                                    />
+                                    <SimpleChart 
+                                        data={recordedData.slice(-20).map(d => parseFloat(d.velMagnitud))} 
+                                        color="#f59e0b" 
+                                        title="Velocidad" 
+                                    />
+                                    <SimpleChart 
+                                        data={recordedData.slice(-20).map(d => parseFloat(d.accMagnitud))} 
+                                        color="#ef4444" 
+                                        title="Aceleración" 
+                                    />
+                                </div>
+                            </div>
+                        )}
+
+                        {recordedData.length > 0 && (
+                            <div className="glass-effect rounded-xl p-6 mb-8">
+                                <div className="flex flex-wrap items-center justify-between gap-4">
+                                    <div className="text-white">
+                                        <p className="font-semibold text-lg">Datos capturados: <span className="text-emerald-400">{recordedData.length}</span> registros</p>
+                                        <p className="text-gray-300">Descarga los datos en el formato que prefieras para su análisis</p>
+                                    </div>
+                                    <div className="flex gap-3">
+                                        <button
+                                            onClick={downloadCSV}
+                                            className="px-6 py-3 bg-gradient-to-r from-blue-500 to-cyan-600 hover:from-blue-600 hover:to-cyan-700 text-white rounded-xl font-semibold flex items-center gap-2 transition-all shadow-lg"
+                                        >
+                                            <Download />
+                                            Descargar CSV
+                                        </button>
+                                        <button
+                                            onClick={downloadJSON}
+                                            className="px-6 py-3 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white rounded-xl font-semibold flex items-center gap-2 transition-all shadow-lg"
+                                        >
+                                            <Download />
+                                            Descargar JSON
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="glass-effect rounded-xl p-4 overflow-hidden">
+                            <div className="relative">
+                                <video
+                                    ref={videoRef}
+                                    autoPlay
+                                    playsInline
+                                    className="w-full rounded-lg shadow-xl"
+                                    style={{ display: isTracking ? 'none' : 'block' }}
+                                />
+                                <canvas
+                                    ref={canvasRef}
+                                    className="w-full rounded-lg shadow-xl"
+                                    style={{ display: isTracking ? 'block' : 'none' }}
+                                />
+                                {!isTracking && (
+                                    <div className="absolute inset-0 flex items-center justify-center bg-black/40 rounded-lg">
+                                        <div className="text-center text-white p-6 bg-black/50 rounded-xl backdrop-blur">
+                                            <Camera />
+                                            <p className="mt-2 font-medium">Vista previa de la cámara</p>
+                                            <p className="text-sm text-gray-300 mt-1">Haz clic en "Iniciar Rastreo" para comenzar</p>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        ReactDOM.render(<MotionTracker />, document.getElementById('root'));
+    </script>
+</body>
+</html>
